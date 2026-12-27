@@ -1,8 +1,8 @@
 import { config } from "@/lib/db";
 import Site from "./site";
 export const dynamic = "force-dynamic";
-export default function Page() {
-  const c = config();
+export default async function Page() {
+  const c = await config();
   return (
     <>
       <script

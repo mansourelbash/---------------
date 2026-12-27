@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { randomUUID, randomBytes } from "node:crypto";
 import sharp from "sharp";
-import { db, config, purge } from "@/lib/db";
+import { database, config, cloud, unavailable, purge } from "@/lib/db";
 import { quote, validate, stages, services, type Config } from "@/lib/model";
 const fail = (error = "تعذر إتمام العملية") =>
   NextResponse.json({ error }, { status: 400 });
@@ -15,33 +15,58 @@ export async function POST(req: NextRequest) {
       Number(req.headers.get("content-length") ?? Infinity) > 4500000
     )
       return fail();
-    purge();
+    if (unavailable)
+      return NextResponse.json(
+        { error: "التخزين غير متصل حالياً، يرجى التواصل عبر واتساب" },
+        { status: 503 },
+      );
+    const db = await database();
+    await purge(db);
     const token = req.cookies.get("athar")?.value || "";
-    const admin = !!db
-      .prepare("SELECT token FROM sessions WHERE token=?")
-      .get(token);
+    const admin = !!(
+      await db.execute({
+        sql: "SELECT token FROM sessions WHERE token=? AND expires>?",
+        args: [token, Date.now()],
+      })
+    ).rows.length;
     const file = req.headers.get("content-type")?.startsWith("image/");
     if (file && admin) {
       const id = randomUUID();
-      await sharp(Buffer.from(await req.arrayBuffer()), {
+      const image = await sharp(Buffer.from(await req.arrayBuffer()), {
         limitInputPixels: 24000000,
       })
         .rotate()
         .resize({ width: 1600, withoutEnlargement: true })
         .webp()
-        .toFile("data/" + id + ".webp");
+        .toBuffer();
+      if (cloud) {
+        if (image.length > 3000000) return fail("حجم الصورة كبير");
+        await db.execute({
+          sql: "INSERT INTO photos VALUES(?,?)",
+          args: [id, image],
+        });
+      } else
+        await (
+          await import("node:fs/promises")
+        ).writeFile("data/" + id + ".webp", image);
       return ok({ id });
     }
     const { action, d, id, status, password } = await req.json();
-    const c = config();
+    const c = await config();
     if (action === "login" || action === "order") {
       const key = action + ":" + (req.headers.get("x-real-ip") || "local");
-      db.prepare(
-        "INSERT INTO limits VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET count=count+1",
-      ).run(key, Date.now() + 600000);
+      await db.execute({
+        sql: "INSERT INTO limits VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET count=count+1",
+        args: [key, Date.now() + 600000],
+      });
       if (
         Number(
-          db.prepare("SELECT count FROM limits WHERE key=?").get(key)!.count,
+          (
+            await db.execute({
+              sql: "SELECT count FROM limits WHERE key=?",
+              args: [key],
+            })
+          ).rows[0].count,
         ) > 12
       )
         return fail("حاول مجدداً بعد عشر دقائق");
@@ -52,15 +77,15 @@ export async function POST(req: NextRequest) {
         )
           return fail("كلمة المرور غير صحيحة");
         const session = randomBytes(32).toString("hex");
-        db.prepare("INSERT INTO sessions VALUES (?,?)").run(
-          session,
-          Date.now() + 28800000,
-        );
+        await db.execute({
+          sql: "INSERT INTO sessions VALUES (?,?)",
+          args: [session, Date.now() + 28800000],
+        });
         const res = ok();
         res.cookies.set("athar", session, {
           httpOnly: true,
           sameSite: "strict",
-          secure: process.env.HTTPS_ONLY === "1",
+          secure: !!process.env.VERCEL || process.env.HTTPS_ONLY === "1",
           maxAge: 28800,
           path: "/",
         });
@@ -71,24 +96,33 @@ export async function POST(req: NextRequest) {
       const total = quote(c, d).total;
       if (status !== total) return fail("تغير السعر، حدّث الصفحة قبل المتابعة");
       const ref = "AT-" + randomBytes(6).toString("hex").toUpperCase();
-      db.prepare("INSERT INTO orders VALUES(?,?,?,?,?)").run(
-        ref,
-        Date.now(),
-        stages[0],
-        JSON.stringify(d),
-        (c.demo ? "تجريبي • " : "") + total,
-      );
+      await db.execute({
+        sql: "INSERT INTO orders VALUES(?,?,?,?,?)",
+        args: [
+          ref,
+          Date.now(),
+          stages[0],
+          JSON.stringify(d),
+          (c.demo ? "تجريبي • " : "") + total,
+        ],
+      });
       return ok({ ref, total });
     }
     if (!admin) return fail("يلزم تسجيل الدخول");
     if (action === "logout") {
-      db.prepare("DELETE FROM sessions WHERE token=?").run(token);
+      await db.execute({
+        sql: "DELETE FROM sessions WHERE token=?",
+        args: [token],
+      });
       return ok();
     }
     if (action === "update" && stages.includes(status))
-      db.prepare("UPDATE orders SET status=? WHERE id=?").run(status, id);
+      await db.execute({
+        sql: "UPDATE orders SET status=? WHERE id=?",
+        args: [status, id],
+      });
     if (action === "delete")
-      db.prepare("DELETE FROM orders WHERE id=?").run(id);
+      await db.execute({ sql: "DELETE FROM orders WHERE id=?", args: [id] });
     if (action === "save") {
       const v = d as Config;
       const valid = (n: unknown) =>
@@ -114,11 +148,15 @@ export async function POST(req: NextRequest) {
         v.gallery.some((g) => !/^[-a-f0-9]+$/.test(g.id))
       )
         return fail("راجع البيانات والأسعار ورقم الهاتف");
-      db.prepare("UPDATE config SET json=? WHERE id=1").run(JSON.stringify(v));
+      await db.execute({
+        sql: "UPDATE config SET json=? WHERE id=1",
+        args: [JSON.stringify(v)],
+      });
       return ok();
     }
     return ok({
-      orders: db.prepare("SELECT * FROM orders ORDER BY created DESC").all(),
+      orders: (await db.execute("SELECT * FROM orders ORDER BY created DESC"))
+        .rows,
     });
   } catch {
     return fail();

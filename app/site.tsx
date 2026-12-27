@@ -130,9 +130,10 @@ export default function Site({
   const photos = c.gallery.filter(
     (g) => filter === "الكل" || g.category === filter,
   );
-  const heroes = ["11", "9", "15", "8"]
+  const featured = ["11", "9", "15", "8"]
     .map((k) => c.gallery.find((g) => g.id === k))
     .filter(Boolean);
+  const heroes = featured.length ? featured : c.gallery.slice(0, 4);
   const hero = heroes[slide] || c.gallery[0],
     active = photos[zoom];
   return (
@@ -316,7 +317,9 @@ export default function Site({
               )}
               <div className="cards gallery">
                 {(home
-                  ? [...c.gallery.slice(0, 2), ...c.gallery.slice(8, 10)]
+                  ? c.gallery.length < 10
+                    ? c.gallery.slice(0, 4)
+                    : [...c.gallery.slice(0, 2), ...c.gallery.slice(8, 10)]
                   : photos
                 ).map((g) => (
                   <button

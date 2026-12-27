@@ -1,17 +1,28 @@
 import sharp from "sharp";
 import { readFile } from "node:fs/promises";
 sharp.cache({ files: 0 });
-import { config } from "@/lib/db";
+import { config, database, cloud } from "@/lib/db";
 export async function GET(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
-  if (!/^[0-9a-f-]+$/.test(id) || !config().gallery.some((g) => g.id === id))
+  if (
+    !/^[0-9a-f-]+$/.test(id) ||
+    !(await config()).gallery.some((g) => g.id === id)
+  )
     return new Response(null, { status: 404 });
   try {
     const w = new URL(req.url).searchParams.has("thumb") ? 400 : 1600;
-    const photo = sharp(await readFile("data/" + id + ".webp")).resize({
+    const bytesIn = cloud
+      ? (
+          await (
+            await database()
+          ).execute({ sql: "SELECT image FROM photos WHERE id=?", args: [id] })
+        ).rows[0]?.image
+      : await readFile("data/" + id + ".webp");
+    if (!bytesIn) return new Response(null, { status: 404 });
+    const photo = sharp(Buffer.from(bytesIn as ArrayBuffer)).resize({
       width: w,
       withoutEnlargement: true,
     });

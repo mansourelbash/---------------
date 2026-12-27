@@ -9,6 +9,7 @@
   "dependencies": {
     "@fontsource/amiri": "^6.0.0",
     "@fontsource/tajawal": "^6.0.0",
+    "@libsql/client": "0.15.15",
     "@radix-ui/react-slot": "^1.5.6",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^22.20.8",

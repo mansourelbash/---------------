@@ -30,7 +30,7 @@ export async function generateMetadata({ params }: Props) {
   const { section } = await params;
   if (!Object.hasOwn(pages, section)) notFound();
   return {
-    title: config().name + " | " + pages[section][0],
+    title: (await config()).name + " | " + pages[section][0],
     description: pages[section][1],
     robots: { index: section !== "admin" },
   };
@@ -39,6 +39,6 @@ export default async function Page({ params }: Props) {
   const { section } = await params;
   if (!Object.hasOwn(pages, section)) notFound();
   return (
-    <Site c={config()} start={section === "build" ? "order/1" : section} />
+    <Site c={await config()} start={section === "build" ? "order/1" : section} />
   );
 }
